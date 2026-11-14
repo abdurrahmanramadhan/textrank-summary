@@ -34,6 +34,7 @@ st.markdown(
     """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
 
     :root {
         --primary:       #4f46e5;
@@ -52,13 +53,48 @@ st.markdown(
         --shadow: 0 10px 30px -5px rgba(0,0,0,0.08), 0 4px 6px -2px rgba(0,0,0,0.04);
     }
 
-    html, body, [class*="css"], * {
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+    /* Font utama aplikasi (tidak menimpa elemen icon) */
+    html, body, .stApp, .block-container, input, button, textarea, p, div:not([class*="material"]), h1, h2, h3, h4, h5, h6 {
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    /* Pastikan icon Streamlit (Material Symbols) TIDAK tertimpa font teks agar ligatur (seperti arrow_right) tidak berubah menjadi teks */
+    [data-testid="stIconMaterial"],
+    [class*="material-symbols"],
+    [class*="material-icons"],
+    .material-symbols-rounded,
+    .material-symbols-outlined,
+    .material-icons,
+    div[data-testid="stExpander"] summary span[translate="no"],
+    div[data-testid="stExpander"] summary span:first-child {
+        font-family: 'Material Symbols Rounded', 'Material Symbols Outlined', 'Material Icons' !important;
+        font-weight: normal !important;
+        font-style: normal !important;
+        font-size: 1.25rem !important;
+        line-height: 1 !important;
+        letter-spacing: normal !important;
+        text-transform: none !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        white-space: nowrap !important;
+        word-wrap: normal !important;
+        direction: ltr !important;
+        font-feature-settings: 'liga' 1 !important;
+        -webkit-font-feature-settings: 'liga' 1 !important;
+        -webkit-font-smoothing: antialiased !important;
+        color: #475569 !important;
+        width: 1.25rem !important;
+        min-width: 1.25rem !important;
+        height: 1.25rem !important;
+        margin-right: 0.35rem !important;
+        flex-shrink: 0 !important;
     }
 
     /* ── Halaman background ── */
     .stApp {
         background-color: var(--bg-body) !important;
+        color: var(--text-main) !important;
     }
 
     /* ── Streamlit top header / toolbar ── */
@@ -75,6 +111,7 @@ st.markdown(
         margin: 2.5rem auto 3rem auto !important;
         padding: 2.25rem 2.25rem 2rem 2.25rem !important;
         background: var(--card-bg) !important;
+        color: var(--text-main) !important;
         border-radius: var(--radius-lg) !important;
         box-shadow: var(--shadow) !important;
         border: 1px solid var(--border-color) !important;
@@ -274,8 +311,16 @@ st.markdown(
     .stSlider label { display: none !important; }
     .stSlider { margin-top: -0.5rem; }
 
-    /* ── Primary button ── */
+    /* ── Tombol Primer & Sekunder ── */
     .stButton > button {
+        border-radius: var(--radius-md) !important;
+        font-weight: 600 !important;
+        transition: all 0.2s ease !important;
+    }
+
+    /* Tombol primer (Summarize) */
+    .stButton > button[kind="primary"],
+    .stButton > button[data-testid="baseButton-primary"] {
         width: 100% !important;
         background: var(--primary) !important;
         color: #ffffff !important;
@@ -283,33 +328,114 @@ st.markdown(
         font-weight: 700 !important;
         padding: 0.85rem 1.25rem !important;
         border: none !important;
-        border-radius: var(--radius-md) !important;
         box-shadow: 0 4px 12px rgba(79,70,229,0.25) !important;
-        transition: all 0.2s ease !important;
     }
-    .stButton > button:hover {
+    .stButton > button[kind="primary"]:hover,
+    .stButton > button[data-testid="baseButton-primary"]:hover {
         background: var(--primary-hover) !important;
+        color: #ffffff !important;
         transform: translateY(-1px);
         box-shadow: 0 6px 16px rgba(79,70,229,0.35) !important;
     }
-    .stButton > button:active { transform: translateY(0) !important; }
-
-    /* Secondary button styling (Fetch button) */
-    .secondary-btn > button {
-        background: #ffffff !important;
-        color: #475569 !important;
-        border: 1.5px solid var(--border-color) !important;
-        box-shadow: none !important;
-        font-weight: 600 !important;
-        padding: 0.65rem 1rem !important;
-        margin-top: 0.25rem !important;
+    .stButton > button[kind="primary"]:active,
+    .stButton > button[data-testid="baseButton-primary"]:active {
+        transform: translateY(0) !important;
     }
-    .secondary-btn > button:hover {
+
+    /* Tombol sekunder (Ambil Teks & Contoh Link) */
+    .stButton > button[kind="secondary"],
+    .stButton > button[data-testid="baseButton-secondary"],
+    div[data-testid="stHorizontalBlock"] .stButton > button {
+        background: #ffffff !important;
+        color: #334155 !important;
+        border: 1.5px solid var(--border-color) !important;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.04) !important;
+        font-size: 0.88rem !important;
+        font-weight: 600 !important;
+        padding: 0.65rem 0.9rem !important;
+    }
+    .stButton > button[kind="secondary"]:hover,
+    .stButton > button[data-testid="baseButton-secondary"]:hover,
+    div[data-testid="stHorizontalBlock"] .stButton > button:hover {
         background: #f8fafc !important;
         border-color: #cbd5e1 !important;
-        color: var(--text-main) !important;
-        transform: translateY(0) !important;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.05) !important;
+        color: var(--primary) !important;
+        transform: translateY(-1px);
+        box-shadow: 0 2px 5px rgba(0,0,0,0.06) !important;
+    }
+
+    /* ── Expander Styling (Warna teks hitam & border rapi) ── */
+    div[data-testid="stExpander"] {
+        border: 1.5px solid var(--border-color) !important;
+        border-radius: var(--radius-md) !important;
+        background-color: #ffffff !important;
+        margin-top: 0.75rem !important;
+        margin-bottom: 0.85rem !important;
+        overflow: hidden !important;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
+    }
+    div[data-testid="stExpander"] details {
+        border: none !important;
+        background-color: #ffffff !important;
+    }
+    div[data-testid="stExpander"] summary {
+        display: flex !important;
+        align-items: center !important;
+        gap: 0.5rem !important;
+        background-color: #f8fafc !important;
+        color: #0f172a !important;
+        font-size: 0.88rem !important;
+        padding: 0.65rem 0.9rem !important;
+        border-bottom: 1px solid var(--border-color) !important;
+        cursor: pointer !important;
+        user-select: none !important;
+    }
+    div[data-testid="stExpander"] summary:hover {
+        background-color: #f1f5f9 !important;
+        color: var(--primary) !important;
+    }
+    /* Teks judul di dalam summary */
+    div[data-testid="stExpander"] summary p {
+        color: #0f172a !important;
+        font-weight: 700 !important;
+        margin: 0 !important;
+        display: inline-block !important;
+        line-height: 1.4 !important;
+    }
+    div[data-testid="stExpander"] summary div,
+    div[data-testid="stExpander"] summary span:not([translate="no"]):not([class*="material"]) {
+        color: #0f172a !important;
+        font-weight: 700 !important;
+    }
+    div[data-testid="stExpander"] summary svg {
+        fill: #475569 !important;
+        color: #475569 !important;
+        min-width: 1.25rem !important;
+        min-height: 1.25rem !important;
+        flex-shrink: 0 !important;
+    }
+    div[data-testid="stExpander"] div[data-testid="stExpanderDetails"] {
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        padding: 0.85rem !important;
+    }
+    div[data-testid="stExpander"] div[data-testid="stExpanderDetails"] * {
+        color: #0f172a !important;
+    }
+
+    /* Kotak isi teks lengkap artikel di dalam expander */
+    .bbc-fulltext {
+        color: #0f172a !important;
+        background: #f8fafc !important;
+        padding: 0.9rem 1rem !important;
+        border-radius: var(--radius-sm) !important;
+        border: 1px solid var(--border-color) !important;
+        font-size: 0.88rem !important;
+        line-height: 1.65 !important;
+        white-space: pre-wrap !important;
+        word-break: break-word !important;
+        max-height: 250px !important;
+        overflow-y: auto !important;
     }
 
     /* ── Output divider ── */
@@ -439,18 +565,14 @@ else:
 
     c1, c2 = st.columns([1, 1])
     with c1:
-        st.markdown('<div class="secondary-btn">', unsafe_allow_html=True)
-        fetch_clicked = st.button("📥 Ambil Teks Artikel", use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
-    with c2:
-        st.markdown('<div class="secondary-btn">', unsafe_allow_html=True)
-        sample_clicked = st.button("📌 Pakai Contoh Link BBC", use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        fetch_clicked = st.button("📥 Ambil Teks Artikel", use_container_width=True, type="primary")
+    # with c2:
+    #     sample_clicked = st.button("📌 Pakai Contoh Link BBC", use_container_width=True, type="secondary")
 
-    if sample_clicked:
-        sample_url = "https://www.bbc.com/news/articles/c04j3q0w5y4o"
-        st.session_state["bbc_url_input"] = sample_url
-        st.rerun()
+    # if sample_clicked:
+    #     sample_url = "https://www.bbc.com/news/articles/c04j3q0w5y4o"
+    #     st.session_state["bbc_url_input"] = sample_url
+    #     st.rerun()
 
     if fetch_clicked:
         target_url = url_val.strip()
@@ -488,8 +610,12 @@ else:
             unsafe_allow_html=True,
         )
 
-        with st.expander("📖 Lihat Teks Lengkap Artikel BBC"):
-            st.write(cached["text"])
+        with st.expander("📖 Lihat Teks Lengkap Artikel BBC", expanded=False):
+            safe_article_text = html.escape(cached["text"])
+            st.markdown(
+                f'<div class="bbc-fulltext">{safe_article_text}</div>',
+                unsafe_allow_html=True,
+            )
 
         active_text = cached["text"]
         article_title = cached.get("title") or ""
@@ -526,7 +652,7 @@ ratio = ratio_pct / 100
 # Tombol Summarize
 # ──────────────────────────────────────────────────────────────────────────────
 
-run = st.button("⚡  Summarize")
+run = st.button("⚡  Summarize", type="primary", use_container_width=True)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Output Section

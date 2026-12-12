@@ -1,134 +1,234 @@
 """
 textrank.py
 -----------
-From-scratch implementation of the TextRank algorithm for extractive
-text summarization, using NetworkX (graph) and NLTK (NLP preprocessing).
+Modul Ekstraksi Algoritma TextRank (TF-IDF + Lemmatization + Cosine Similarity + PageRank).
+Menggunakan logika dan struktur dari textrank_summarizer.py, dengan tambahan
+adapter `textrank_summarize(text, ratio)` untuk integrasi berbasis rasio di Streamlit.
 
-Algorithm overview:
-  1. Sentence tokenization  -- split document into sentences
-  2. Word tokenization       -- split each sentence into words
-  3. Preprocessing           -- lowercase, remove stopwords & punctuation
-  4. Similarity matrix       -- cosine similarity between sentence TF vectors
-  5. Graph construction      -- sentences as nodes, similarity as edge weight
-  6. PageRank                -- rank sentences using NetworkX's pagerank()
-  7. Extraction              -- pick top-N sentences (by score), restore order
-
-Reference:
-  Mihalcea & Tarau (2004) "TextRank: Bringing Order into Texts"
+Dikhususkan untuk peringkasan teks berbahasa Inggris.
 """
 
-import math
-import string
+import os
 import re
-
-import networkx as nx
 import nltk
-from nltk.tokenize import sent_tokenize, word_tokenize
+import numpy as np
+import networkx as nx
 from nltk.corpus import stopwords
+from nltk.stem import WordNetLemmatizer
+from nltk.tokenize import sent_tokenize
+from scipy import spatial
+from sklearn.feature_extraction.text import TfidfVectorizer
 
-# ---------------------------------------------------------------------------
-# NLTK data download (runs once; silent after that)
-# ---------------------------------------------------------------------------
+# Gunakan lokasi privat milik user (~/nltk_data) agar sesuai kebijakan keamanan NLTK >= 3.9
+# dan kompatibel dengan Streamlit Community Cloud maupun server lokal.
+_NLTK_DATA_DIR = os.path.join(os.path.expanduser("~"), "nltk_data")
+try:
+    os.makedirs(_NLTK_DATA_DIR, mode=0o700, exist_ok=True)
+except OSError:
+    pass
+if _NLTK_DATA_DIR not in nltk.data.path:
+    nltk.data.path.insert(0, _NLTK_DATA_DIR)
 
-def _ensure_nltk_data() -> None:
-    """Download required NLTK corpora if not already present."""
-    required = {
-        "tokenizers/punkt_tab": "punkt_tab",
-        "corpora/stopwords": "stopwords",
-    }
-    for path, pkg in required.items():
+_REQUIRED_NLTK_RESOURCES = [
+    ("corpora/stopwords", "stopwords"),
+    ("tokenizers/punkt", "punkt"),
+    ("tokenizers/punkt_tab", "punkt_tab"),
+    ("corpora/wordnet", "wordnet"),
+    ("corpora/omw-1.4", "omw-1.4"),
+]
+
+_STOP_WORDS = None
+_LEMMATIZER = None
+
+
+def init_nlp_resources() -> tuple[set[str], WordNetLemmatizer]:
+    """
+    Memastikan resource NLTK tersedia dan menginisialisasi stopwords serta lemmatizer
+    sekali saja (dapat dibungkus dengan @st.cache_resource di Streamlit).
+    """
+    global _STOP_WORDS, _LEMMATIZER
+
+    if _STOP_WORDS is not None and _LEMMATIZER is not None:
+        return _STOP_WORDS, _LEMMATIZER
+
+    for resource_path, package_name in _REQUIRED_NLTK_RESOURCES:
         try:
-            nltk.data.find(path)
+            nltk.data.find(resource_path)
         except LookupError:
-            nltk.download(pkg, quiet=True)
+            nltk.download(package_name, download_dir=_NLTK_DATA_DIR, quiet=True)
+
+    _STOP_WORDS = set(stopwords.words("english"))
+    _LEMMATIZER = WordNetLemmatizer()
+    return _STOP_WORDS, _LEMMATIZER
 
 
-_ensure_nltk_data()
-
-# ---------------------------------------------------------------------------
-# Helper utilities
-# ---------------------------------------------------------------------------
-
-_STOP_EN = set(stopwords.words("english"))
-
-
-def _clean_words(sentence: str) -> list:
+def extract_title_and_sentences(
+    raw_text: str,
+    has_title_header: bool = False,
+) -> tuple[str, list[str]]:
     """
-    Tokenize a sentence, lowercase, remove punctuation and stopwords.
-    Returns a list of meaningful word tokens.
+    Memecah teks mentah menjadi (judul, daftar_kalimat_bersih).
+
+    - Jika has_title_header=True: memisahkan baris pertama (judul) dari isi berita
+      berdasarkan baris kosong pertama.
+    - Jika has_title_header=False: seluruh teks dianggap sebagai isi artikel.
     """
-    tokens = word_tokenize(sentence.lower())
-    clean = [
-        w for w in tokens
-        if w not in string.punctuation
-        and w not in _STOP_EN
-        and re.match(r"^[a-z]+$", w)  # keep alphabetic only
+    init_nlp_resources()
+    cleaned_raw = str(raw_text).strip()
+    if not cleaned_raw:
+        return "", []
+
+    if has_title_header:
+        parts = re.split(r'\r?\n\s*\r?\n', cleaned_raw, maxsplit=1)
+        if len(parts) == 2:
+            title = parts[0].strip()
+            body = parts[1].strip()
+        else:
+            title = ""
+            body = parts[0].strip()
+    else:
+        title = ""
+        body = cleaned_raw
+
+    clean_sentences = [
+        s.strip().replace("\n", " ") for s in sent_tokenize(body) if s.strip()
     ]
-    return clean
+    return title, clean_sentences
 
 
-def _build_tf_vector(words: list) -> dict:
+def summarize_sentences_textrank(
+    doc_sentences: list[str],
+    top_n: int = 3,
+    damping_factor: float = 0.85,
+) -> tuple[str, list[int], dict[int, float]]:
     """
-    Build a simple term-frequency (TF) vector for a list of words.
-    Returns a dict {word: tf_count}.
+    Algoritma inti TextRank pada daftar kalimat yang sudah tersegmentasi:
+    1. Case folding, cleaning, word tokenization, stopword removal, & lemmatization (pos='n' lalu pos='v')
+    2. Representasi vektor TF-IDF
+    3. Matriks Cosine Similarity tanpa self-loop
+    4. Konstruksi graf & perhitungan skor PageRank (alpha=damping_factor)
+    5. Seleksi Top-N kalimat tertinggi & pengurutan ulang sesuai posisi kemunculan asli
     """
-    vec = {}
-    for w in words:
-        vec[w] = vec.get(w, 0) + 1
-    return vec
+    stop_words, lemmatizer = init_nlp_resources()
+    n = len(doc_sentences)
+    if n == 0:
+        return "", [], {}
+
+    if n <= top_n:
+        selected_indices = list(range(n))
+        equal_scores = {i: 1.0 / n for i in selected_indices}
+        return " ".join(doc_sentences), selected_indices, equal_scores
+
+    # 1. Preprocessing (Case folding, cleaning, stopword removal, lemmatization)
+    clean_sents = [re.sub(r'[^\w\s]', '', s.lower()) for s in doc_sentences]
+    joined_sents = []
+    for s in clean_sents:
+        tokens = [w for w in s.split(' ') if w not in stop_words and w != '']
+        lemmas = [
+            lemmatizer.lemmatize(lemmatizer.lemmatize(w, pos='n'), pos='v')
+            for w in tokens
+        ]
+        joined_sents.append(' '.join(lemmas))
+
+    # 2. Representasi Vektor TF-IDF
+    try:
+        vec = TfidfVectorizer()
+        tfidf_mat = vec.fit_transform(joined_sents)
+        embeddings = tfidf_mat.toarray()
+    except ValueError:
+        fallback_indices = list(range(min(top_n, n)))
+        return " ".join(doc_sentences[:top_n]), fallback_indices, {}
+
+    # 3. Matriks Cosine Similarity tanpa self-loop
+    sim_mat = np.zeros((n, n))
+    for i in range(n):
+        for j in range(n):
+            if i != j and np.any(embeddings[i]) and np.any(embeddings[j]):
+                sim_mat[i][j] = 1 - spatial.distance.cosine(embeddings[i], embeddings[j])
+
+    # 4. Konstruksi Graf & Perhitungan Skor PageRank
+    graph = nx.from_numpy_array(sim_mat)
+    try:
+        pr_scores = nx.pagerank(graph, alpha=damping_factor)
+    except nx.PowerIterationFailedConvergence:
+        fallback_indices = list(range(min(top_n, n)))
+        return " ".join(doc_sentences[:top_n]), fallback_indices, {}
+
+    # 5. Seleksi Top-N kalimat dan urutkan kembali sesuai urutan kemunculan asli
+    top_indices = sorted(pr_scores, key=pr_scores.get, reverse=True)[:top_n]
+    ordered_indices = sorted(top_indices)
+    summary_text = " ".join([doc_sentences[i] for i in ordered_indices])
+
+    return summary_text, ordered_indices, pr_scores
 
 
-def _cosine_similarity(vec_a: dict, vec_b: dict) -> float:
+def summarize_textrank(
+    raw_text: str,
+    top_n: int = 3,
+    damping_factor: float = 0.85,
+    has_title_header: bool = False,
+) -> dict:
     """
-    Compute cosine similarity between two TF vectors.
-    Similarity = dot(A, B) / (||A|| * ||B||)
-    Returns 0.0 if either vector is empty.
-    """
-    if not vec_a or not vec_b:
-        return 0.0
-
-    shared = set(vec_a) & set(vec_b)
-    dot = sum(vec_a[w] * vec_b[w] for w in shared)
-
-    mag_a = math.sqrt(sum(v ** 2 for v in vec_a.values()))
-    mag_b = math.sqrt(sum(v ** 2 for v in vec_b.values()))
-
-    if mag_a == 0 or mag_b == 0:
-        return 0.0
-
-    return dot / (mag_a * mag_b)
-
-
-# ---------------------------------------------------------------------------
-# Core TextRank function
-# ---------------------------------------------------------------------------
-
-def textrank_summarize(text: str, ratio: float = 0.3) -> dict:
-    """
-    Summarize *text* using the TextRank algorithm.
+    Fungsi utama TextRank berbasis jumlah kalimat (Top-N).
 
     Parameters
     ----------
-    text  : str   -- raw input text (English)
-    ratio : float -- fraction of sentences to keep (0.10 to 0.50)
-
-    Returns
-    -------
-    dict with keys:
-        "summary"        : str  -- the extracted summary
-        "original_sents" : int  -- total sentences in input
-        "summary_sents"  : int  -- sentences kept
-        "scores"         : list -- [(sentence, score), ...] sorted desc by score
-        "error"          : str | None
+    raw_text : str
+        Teks artikel berbahasa Inggris yang akan diringkas.
+    top_n : int, default=3
+        Jumlah kalimat ringkasan yang dihasilkan.
+    damping_factor : float, default=0.85
+        Faktor redaman (alpha) pada algoritma PageRank.
+    has_title_header : bool, default=False
+        Set True jika baris pertama teks dipisahkan baris kosong sebagai judul artikel.
     """
-    # Validate ratio
+    title, doc_sentences = extract_title_and_sentences(
+        raw_text=raw_text,
+        has_title_header=has_title_header,
+    )
+
+    if not doc_sentences:
+        return {
+            "title": title,
+            "summary": "",
+            "selected_sentences": [],
+            "selected_indices": [],
+            "total_sentences": 0,
+            "is_shorter_than_top_n": True,
+        }
+
+    summary_text, ordered_indices, _ = summarize_sentences_textrank(
+        doc_sentences=doc_sentences,
+        top_n=top_n,
+        damping_factor=damping_factor,
+    )
+
+    return {
+        "title": title,
+        "summary": summary_text,
+        "selected_sentences": [doc_sentences[i] for i in ordered_indices],
+        "selected_indices": ordered_indices,
+        "total_sentences": len(doc_sentences),
+        "is_shorter_than_top_n": len(doc_sentences) <= top_n,
+    }
+
+
+def textrank_summarize(
+    text: str,
+    ratio: float = 0.45,
+    damping_factor: float = 0.85,
+) -> dict:
+    """
+    Wrapper berbasis rasio (0.10-0.50) untuk antarmuka Streamlit yang ada,
+    menggunakan pipeline extract_title_and_sentences + summarize_sentences_textrank.
+    """
     ratio = max(0.10, min(0.50, ratio))
 
-    # Step 1: Sentence tokenization
-    sentences = sent_tokenize(text.strip())
-    sentences = [s.strip() for s in sentences if len(s.strip()) > 10]
-
-    n = len(sentences)
+    _, doc_sentences = extract_title_and_sentences(
+        raw_text=text,
+        has_title_header=False,
+    )
+    n = len(doc_sentences)
 
     if n == 0:
         return {
@@ -136,62 +236,26 @@ def textrank_summarize(text: str, ratio: float = 0.3) -> dict:
             "original_sents": 0,
             "summary_sents": 0,
             "scores": [],
-            "error": "No valid sentences found in the input."
+            "error": "No valid sentences found in the input.",
         }
 
-    if n == 1:
-        return {
-            "summary": sentences[0],
-            "original_sents": 1,
-            "summary_sents": 1,
-            "scores": [(sentences[0], 1.0)],
-            "error": None
-        }
-
-    # Step 2 & 3: Tokenize and preprocess each sentence
-    word_lists = [_clean_words(s) for s in sentences]
-    tf_vectors = [_build_tf_vector(wl) for wl in word_lists]
-
-    # Step 4: Build n x n similarity matrix
-    sim_matrix = [[0.0] * n for _ in range(n)]
-    for i in range(n):
-        for j in range(n):
-            if i != j:
-                sim_matrix[i][j] = _cosine_similarity(tf_vectors[i], tf_vectors[j])
-
-    # Step 5: Build weighted undirected graph
-    graph = nx.Graph()
-    graph.add_nodes_from(range(n))
-    for i in range(n):
-        for j in range(i + 1, n):
-            weight = sim_matrix[i][j]
-            if weight > 0:
-                graph.add_edge(i, j, weight=weight)
-
-    # Step 6: PageRank (damping=0.85, standard TextRank setting)
-    try:
-        scores = nx.pagerank(graph, alpha=0.85, max_iter=100, weight="weight")
-    except nx.PowerIterationFailedConvergence:
-        # Fallback: uniform scores
-        scores = {i: 1.0 / n for i in range(n)}
-
-    # Step 7: Select top sentences by ratio, restore document order
-    num_to_keep = max(1, round(n * ratio))
-    ranked_indices = sorted(scores, key=lambda i: scores[i], reverse=True)
-    selected_indices = sorted(ranked_indices[:num_to_keep])
-
-    summary = " ".join(sentences[i] for i in selected_indices)
+    top_n = max(1, round(n * ratio))
+    summary_text, ordered_indices, pr_scores = summarize_sentences_textrank(
+        doc_sentences=doc_sentences,
+        top_n=top_n,
+        damping_factor=damping_factor,
+    )
 
     score_list = sorted(
-        [(sentences[i], round(scores[i], 6)) for i in range(n)],
+        [(doc_sentences[i], round(pr_scores.get(i, 0.0), 6)) for i in range(n)],
         key=lambda x: x[1],
         reverse=True,
     )
 
     return {
-        "summary": summary,
+        "summary": summary_text,
         "original_sents": n,
-        "summary_sents": num_to_keep,
+        "summary_sents": len(ordered_indices),
         "scores": score_list,
         "error": None,
     }

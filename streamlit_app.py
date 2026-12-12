@@ -10,7 +10,7 @@ Deploy          : push ke GitHub → connect ke share.streamlit.io
 
 import html
 import streamlit as st
-from textrank import textrank_summarize
+from textrank import init_nlp_resources, textrank_summarize
 from scraper import scrape_bbc
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -22,6 +22,16 @@ st.set_page_config(
     page_icon="✨",
     layout="centered",
 )
+
+
+@st.cache_resource
+def load_nlp_models():
+    """Cache resource NLTK & WordNet sekali saja agar tidak diunduh ulang tiap rerun."""
+    return init_nlp_resources()
+
+
+# Inisialisasi resource NLTK saat aplikasi pertama kali dimuat
+load_nlp_models()
 
 MAX_WORDS = 3000
 
@@ -624,7 +634,7 @@ else:
 # Slider Ratio (Bersama)
 # ──────────────────────────────────────────────────────────────────────────────
 
-ratio_pct = st.session_state.get("ratio_slider", 30)
+ratio_pct = st.session_state.get("ratio_slider", 45)
 
 st.markdown(
     f"""
@@ -642,7 +652,7 @@ ratio_pct = st.slider(
     label="ratio_hidden",
     min_value=10,
     max_value=50,
-    value=30,
+    value=45,
     step=5,
     key="ratio_slider",
 )
@@ -652,6 +662,8 @@ ratio = ratio_pct / 100
 # Tombol Summarize
 # ──────────────────────────────────────────────────────────────────────────────
 
+warning_placeholder = st.empty()
+
 run = st.button("⚡  Summarize", type="primary", use_container_width=True)
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -660,17 +672,20 @@ run = st.button("⚡  Summarize", type="primary", use_container_width=True)
 
 st.markdown('<div class="output-divider"></div>', unsafe_allow_html=True)
 
+show_output_placeholder = True
+
 if run:
     # Jika mode BBC tapi belum di-fetch dan user sudah mengisi URL
     if input_mode != "📝 Input Teks Langsung" and not active_text:
         target_url = st.session_state.get("bbc_url_input", "").strip()
         if not target_url:
-            st.warning("⚠️ Silakan masukkan URL artikel BBC terlebih dahulu.")
+            warning_placeholder.warning("⚠️ Silakan masukkan URL artikel BBC terlebih dahulu.")
         else:
             with st.spinner("Mengambil artikel dari BBC News..."):
                 res = scrape_bbc(target_url)
             if res.get("error"):
                 st.error(res["error"])
+                show_output_placeholder = False
             else:
                 st.session_state["bbc_cache"] = res
                 active_text = res["text"]
@@ -680,8 +695,9 @@ if run:
 
     if not active_text:
         if input_mode == "📝 Input Teks Langsung":
-            st.warning("⚠️ Silakan masukkan teks terlebih dahulu.")
+            warning_placeholder.warning("⚠️ Silakan masukkan teks terlebih dahulu.")
     elif word_count > MAX_WORDS:
+        show_output_placeholder = False
         st.error(
             f"⚠️ Teks melebihi batas **{MAX_WORDS}** kata "
             f"(saat ini **{word_count}** kata)."
@@ -691,8 +707,10 @@ if run:
             result = textrank_summarize(active_text, ratio=ratio)
 
         if result.get("error"):
+            show_output_placeholder = False
             st.error(f"⚠️ {result['error']}")
         else:
+            show_output_placeholder = False
             orig         = result["original_sents"]
             kept         = result["summary_sents"]
             actual_ratio = round(kept / orig * 100) if orig else 0
@@ -741,7 +759,7 @@ if run:
                 key="output_text",
             )
 
-else:
+if show_output_placeholder:
     st.markdown(
         """
         <div class="label-row" style="margin-bottom:0.5rem;">
